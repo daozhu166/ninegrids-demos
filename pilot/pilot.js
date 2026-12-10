@@ -1,4 +1,4 @@
-import { createHealthUI } from './health-ui.js?v=1.5.1';
+import { createHealthUI } from './health-ui.js?v=1.5.2';
 
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';
 const SESSION_KEY = 'ninegrids-pilot-session';

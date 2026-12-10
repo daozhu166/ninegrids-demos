@@ -85,7 +85,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     panel().innerHTML = `
       <div class="health-work grid">
         <section class="panel health-side">
-          <header class="panel-head"><h2>门店体检</h2><button type="button" class="button primary" data-health="new">录入数据</button></header>
+          <header class="panel-head"><h2>门店体检</h2><button type="button" class="button primary" data-health="new" ${catalog ? '' : 'disabled'}>录入数据</button></header>
           <div class="panel-content stack"><label>门店范围<select data-health-filter>${options(getDashboard().stores, '全部可见门店')}</select></label>
           <div id="health-list" class="health-list"><p class="muted">正在同步体检记录…</p></div></div>
         </section>
@@ -100,6 +100,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     try {
       if (!catalog) catalog = await api('/health/catalog');
       if (!active) return;
+      get('[data-health="new"]').disabled = false;
       await sync(true);
       if (retest && active) openIntake(retest);
     } catch (error) {
