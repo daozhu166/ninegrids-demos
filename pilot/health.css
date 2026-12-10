@@ -1,0 +1,49 @@
+.health-work{display:grid;grid-template-columns:minmax(230px,.68fr) minmax(0,1.6fr);gap:1rem;align-items:start}
+.health-list{display:grid;gap:.55rem}
+.health-report-row{display:grid;gap:.35rem;width:100%;background:#fbf9ff;border:1px solid var(--line);border-radius:.7rem;color:var(--muted);padding:.7rem;text-align:left;font-size:.86rem}
+.health-report-row strong{color:var(--ink)}
+.health-report-row[aria-pressed="true"]{background:#eee8fb;border-color:#ad97e4}
+.health-badges{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+.health-badge{background:#eee9f7;color:#563e8a;border-radius:99px;font-size:.8rem;font-weight:700;padding:.22rem .5rem;white-space:nowrap}
+.health-critical{background:#f9e3e8;color:#9b263d}
+.health-warning{background:#fcf0db;color:#79500b}
+.health-data{background:#e9edf4;color:#475a76}
+.health-tabs{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.8rem 1rem;border-bottom:1px solid var(--line)}
+.health-tabs [aria-pressed="true"]{background:var(--violet);border-color:var(--violet);color:#fff}
+.health-report-heading,.health-section-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.health-report-heading{padding:.9rem;border-radius:.8rem;background:linear-gradient(125deg,#f7f2fc,#eae1fa)}
+.health-report-heading h2{font-size:1.45rem}
+.health-score{display:grid;text-align:center;padding:.5rem .75rem;border:1px solid #ded2f1;border-radius:.75rem;background:#fff;color:#584189}
+.health-score strong{font-size:2rem;line-height:1.05;color:#382563}
+.health-score span{font-size:.8rem;margin-top:.25rem;font-weight:650}
+.health-section-head label{min-width:7.75rem}
+.health-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem}
+.health-metric{min-width:0;display:grid;align-content:start;gap:.36rem;border:1px solid var(--line);border-radius:.75rem;padding:.65rem;background:#fdfcff;overflow-wrap:anywhere}
+.health-metric strong{display:block;margin-bottom:.36rem}
+.health-value{font-size:clamp(1.2rem,2.8vw,1.65rem);font-weight:750;letter-spacing:-.035em}
+.health-metric details,.health-finding details{font-size:.84rem}
+summary{cursor:pointer;font-weight:650;color:var(--violet-dark)}
+.health-metric details p,.health-finding details p{margin-top:.45rem}
+.health-metric details ul{padding:0 0 0 1.1rem}
+.health-table-scroll{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:.62rem}
+.health-table{border-collapse:collapse;width:100%;text-align:left;font-size:.88rem}
+.health-table td,.health-table th{padding:.55rem .65rem;border-bottom:1px solid var(--line);vertical-align:top}
+.health-table thead{background:#f3eefb}
+.health-table tbody tr:last-child td,.health-table tbody tr:last-child th{border-bottom:0}
+.health-table small{display:block;margin-top:.18rem;font-size:.77rem;font-weight:600}
+.health-effect[data-direction="1"]{color:#21624d}
+.health-effect[data-direction="-1"]{color:var(--danger)}
+.health-compare,.health-task-link{padding:.85rem;border:1px solid var(--line);border-radius:.75rem;background:#fbf9ff}
+.health-compare-score,.health-audit-delta{display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.55rem .65rem;border-radius:.6rem;background:#ede7f8;font-size:.88rem}
+.health-finding{border:1px solid var(--line);border-radius:.8rem;padding:.85rem}
+.health-tactic{border-top:1px solid var(--line);margin-top:.45rem;padding:.55rem 0;overflow-wrap:anywhere}
+.health-draft{background:#f6f2fc;border-radius:.65rem;padding:.65rem;display:grid;gap:.55rem}
+.health-dialog{width:min(94vw,47rem)}
+.health-dialog section h3{margin-top:.2rem}
+.health-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.68rem}
+.health-entry{min-width:0;border:1px solid var(--line);border-radius:.65rem;margin:0;padding:.75rem}
+.health-entry legend{padding:0 .35rem;font-weight:700}
+.health-entry .actions,.health-entry>.button{margin-top:.35rem}
+@media(max-width:1050px){.health-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:800px){.health-work{grid-template-columns:minmax(0,1fr)}.health-list{max-height:14rem;overflow-y:auto}}
+@media(max-width:425px){.health-fields{grid-template-columns:1fr}.health-table{font-size:.8rem}.health-table td,.health-table th{padding:.45rem}.health-metric{padding:.55rem}}

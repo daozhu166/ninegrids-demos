@@ -1,4 +1,4 @@
-window.nineCatalog = {
+globalThis.nineCatalog = {
   "ops": {
     "modules": {
       "O1": "利润驾驶舱",

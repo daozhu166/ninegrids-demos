@@ -1,3 +1,9 @@
+import '../store-v1.3/metrics.js';
+import '../store-v1.3/ai-data.js';
+import '../headquarters/catalog.js';
+import { createAnalysis } from './analysis.mjs';
+import { createHealthRoutes } from './health.mjs';
+
 const origin = 'https://daozhu166.github.io';
 const day = 86_400_000;
 const limit = 750 * 1024;
@@ -8,6 +14,7 @@ const id = () => crypto.randomUUID();
 const hex = (bytes) => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
 const digest = async (value) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
 const json = (value, status = 200) => Response.json(value, { status });
+const health = createHealthRoutes({ access, assert, field, id, json, list, query, readJson, requireRole, scopedTask, categories }, createAnalysis(globalThis.NGMetrics, globalThis.nineCatalog.ops, globalThis.NGAIOps.watchRules));
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -194,7 +201,7 @@ async function join(db, request) {
 async function dashboard(db, actor) {
   const [condition, ...params] = access(actor);
   const [tasks, stores, regions] = await Promise.all([
-    list(db, 'SELECT t.*, s.name AS store, r.name AS region FROM tasks t JOIN stores s ON t.store_id = s.id JOIN regions r ON s.region_id = r.id WHERE ' + condition + ' ORDER BY t.updated_at DESC', ...params),
+    list(db, 'SELECT t.*, s.name AS store, r.name AS region, (SELECT COUNT(*) FROM health_reports h WHERE h.task_id = t.id) AS retests FROM tasks t JOIN stores s ON t.store_id = s.id JOIN regions r ON s.region_id = r.id WHERE ' + condition + ' ORDER BY t.updated_at DESC', ...params),
     list(db, "SELECT s.id, s.name, s.region_id, r.name AS region FROM stores s JOIN regions r ON s.region_id = r.id WHERE s.brand_id = ? AND (? = 'hq' OR (? = 'regional' AND s.region_id = ?) OR (? = 'store' AND s.id = ?)) ORDER BY r.name, s.name", actor.brand_id, actor.role, actor.role, actor.scope, actor.role, actor.scope),
     actor.role === 'hq' ? list(db, 'SELECT id, name FROM regions WHERE brand_id = ? ORDER BY name', actor.brand_id) : []
   ]);
@@ -272,8 +279,11 @@ async function createTask(db, actor, body) {
 
 async function taskDetail(db, actor, taskId) {
   const task = await scopedTask(db, actor, taskId);
-  const events = await list(db, 'SELECT e.id, e.revision, e.status, e.note, e.media_type, e.at, a.name AS actor FROM events e JOIN accounts a ON e.account_id = a.id WHERE e.task_id = ? AND e.revision <= ? ORDER BY e.revision DESC', task.id, task.revision);
-  return json({ task, events });
+  const [events, diagnosis] = await Promise.all([
+    list(db, 'SELECT e.id, e.revision, e.status, e.note, e.media_type, e.at, a.name AS actor FROM events e JOIN accounts a ON e.account_id = a.id WHERE e.task_id = ? AND e.revision <= ? ORDER BY e.revision DESC', task.id, task.revision),
+    health.taskLink(db, actor, task.id)
+  ]);
+  return json({ task, events, diagnosis });
 }
 
 function photoType(bytes) {
@@ -332,7 +342,8 @@ async function dispatch(request, env) {
   if (method === 'OPTIONS') return new Response(null, { status: 204 });
   if (method === 'GET' && (pathname === '/' || pathname === '/api/health')) {
     await query(db, 'SELECT id FROM brands LIMIT 1').first();
-    return json({ service: 'NineGrids Pilot', version: '1.4' });
+    await query(db, 'SELECT id FROM health_reports LIMIT 1').first();
+    return json({ service: 'NineGrids Pilot', version: '1.5' });
   }
   if (method === 'POST') {
     const size = Number(request.headers.get('content-length') || 0);
@@ -342,6 +353,7 @@ async function dispatch(request, env) {
     if (pathname === '/api/join') return join(db, request);
   }
   const { actor, tokenHash } = await authenticate(db, request);
+  if (pathname.startsWith('/api/health/')) return health.route(db, actor, request, pathname);
   if (method === 'GET' && pathname === '/api/dashboard') return dashboard(db, actor);
   if (method === 'GET' && pathname === '/api/accounts') return accounts(db, actor);
   if (method === 'POST' && pathname === '/api/logout') {

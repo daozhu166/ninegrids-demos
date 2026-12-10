@@ -1,7 +1,7 @@
 
 'use strict';
 
-window.NGAIOps = (() => {
+globalThis.NGAIOps = (() => {
   const watchRules = {
     speed: {id:'speed',name:'晚高峰出餐提醒',metric:'O3-04',source:'pos',op:'greater',limit:9,priority:'经营预警',dimension:'O3-04',model:'MD-119',zone:'flow',owner:'值班店长'},
     prime: {id:'prime',name:'主成本超目标',metric:'O1-02',source:'sales',op:'greater',limit:62,priority:'成本预警',dimension:'O1-02',model:'MD-015',zone:'money',owner:'店长'},

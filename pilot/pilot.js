@@ -1,3 +1,5 @@
+import { createHealthUI } from './health-ui.js';
+
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';
 const SESSION_KEY = 'ninegrids-pilot-session';
 const statusLabels = { assigned: '待整改', submitted: '待复核', returned: '已退回', closed: '已结案' };
@@ -12,6 +14,7 @@ const categories = ['食品安全与卫生', '产品与出品', '人员与培训
 const app = document.querySelector('#app');
 const notice = document.querySelector('#notice');
 const invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
+const initialHealth = ['#health', '#ai'].includes(location.hash) ? location.hash : null;
 if (invitation) history.replaceState(null, '', location.pathname);
 let token = sessionStorage.getItem(SESSION_KEY) || '';
 let dashboard;
@@ -21,6 +24,8 @@ let status = '';
 let storeFilter = '';
 let syncing;
 let detailRevision;
+let detailRetests;
+let currentDiagnosis;
 let inviteUrl = '';
 let notificationTimer;
 let detailRequest = 0;
@@ -33,6 +38,16 @@ const dateTime = (time) => new Date(time).toLocaleString('zh-CN', { month: 'shor
 const statusTag = (value) => '<span class="status status-' + value + '">' + statusLabels[value] + '</span>';
 const byId = (id) => document.getElementById(id);
 const errorArea = '<p class="form-error" role="alert" hidden></p>';
+const health = createHealthUI({
+  api, getDashboard: () => dashboard, escape, notify, expired, options, categories,
+  async onTask(id) {
+    status = '';
+    storeFilter = '';
+    selection = id;
+    switchView('tasks');
+    await refreshAfterWrite();
+  }
+});
 
 function notify(message) {
   clearTimeout(notificationTimer);
@@ -82,6 +97,7 @@ function clearSession() {
   detailRequest++;
   organizationRequest++;
   inviteUrl = '';
+  health.leave({ reset: true });
   clearPhotos();
 }
 
@@ -104,10 +120,10 @@ function renderAuth(mode = invitation ? 'join' : 'login') {
       <section class="auth-hero">
         <a class="brand-link" href="../"><span class="mark" aria-hidden="true">▦</span> NineGrids</a>
         <div class="auth-copy">
-          <p class="edition">运营九宫格 · 协同试用 V1.4</p>
-          <h1>门店整改协同</h1>
-          <p>在一个工作区里下发任务、上传整改照片、复核结果。总部、区域和门店各自登录，处理自己负责的任务。</p>
-          <div class="auth-steps"><span>总部下发</span><span>门店整改</span><span>区域复核</span></div>
+          <p class="edition">运营九宫格 · 协同试用 V1.5</p>
+          <h1>门店体检与整改</h1>
+          <p>录入巡检和经营数据，查看 AI 诊断并确认整改任务。门店提交证据，区域督导复核，再用同一口径复测。</p>
+          <div class="auth-steps"><span>体检诊断</span><span>总部下发</span><span>区域复核</span><span>门店复测</span></div>
         </div>
         <span class="edition">NineGrids 运营体系</span>
       </section>
@@ -144,6 +160,7 @@ function renderShell() {
         <a href="../" class="brand-link"><span class="mark" aria-hidden="true">▦</span> NineGrids</a>
         <nav aria-label="工作台导航">
           <button data-view="tasks">整改任务</button>
+          <button data-view="health">AI 运营台与体检</button>
           ${actor.role === 'hq' ? '<button data-view="organization">组织与账号</button>' : ''}
         </nav>
         <div class="role-stamp"><strong>${roleLabels[actor.role]}</strong><span>${escape(scope)}</span></div>
@@ -160,7 +177,7 @@ function renderShell() {
         </header>
         <p class="sync-error" id="sync-error" hidden></p>
         <section class="intro">
-          <div><div class="eyebrow">运营九宫格 · V1.4</div><h1 id="view-title">${heading}</h1><p class="muted" id="view-copy">${description}</p></div>
+          <div><div class="eyebrow">运营九宫格 · V1.5</div><h1 id="view-title">${heading}</h1><p class="muted" id="view-copy">${description}</p></div>
           ${actor.role === 'hq' ? '<button class="button primary" id="new-task" data-action="new-task">＋ 下发任务</button>' : ''}
         </section>
         <section id="tasks-view" aria-label="整改任务">
@@ -178,10 +195,12 @@ function renderShell() {
           </div>
         </section>
         <section id="org-view" hidden aria-label="组织与账号"></section>
+        <section id="health-view" hidden aria-label="AI 运营台与门店体检"></section>
       </main>
       <dialog id="task-dialog" aria-labelledby="task-dialog-heading"></dialog>
     </div>`;
-  switchView('tasks');
+  if (initialHealth) switchView('health', { mode: initialHealth === '#ai' ? 'findings' : 'report' });
+  else switchView('tasks');
 }
 
 function setSync(isOffline = false, message = '') {
@@ -207,8 +226,9 @@ function refresh({ announce = false } = {}) {
       if (view === 'tasks') {
         renderTaskList();
         const latest = dashboard.tasks.find(task => task.id === selection);
-        if (selection && (!latest || latest.revision !== detailRevision)) await renderDetail();
+        if (selection && (!latest || latest.revision !== detailRevision || latest.retests !== detailRetests)) await renderDetail();
       }
+      if (view === 'health') await health.sync(announce);
       setSync();
       if (announce) notify('已同步最新任务');
     } catch (error) {
@@ -299,22 +319,27 @@ async function renderDetail() {
   byId('workgrid').dataset.detail = String(Boolean(taskId));
   if (!taskId) {
     detailRevision = undefined;
+    detailRetests = undefined;
+    currentDiagnosis = undefined;
     panel.innerHTML = '<div class="blank"><strong>请选择一项任务</strong><p class="small">查看整改要求、证据和复核记录。</p></div>';
     return;
   }
   panel.setAttribute('aria-busy', 'true');
   if (!panel.dataset.task || panel.dataset.task !== taskId) panel.innerHTML = '<div class="blank">正在获取任务详情…</div>';
   try {
-    const { task, events } = await api('/tasks/' + taskId);
+    const { task, events, diagnosis } = await api('/tasks/' + taskId);
     if (requestId !== detailRequest || taskId !== selection) return;
     const draft = panel.dataset.task === taskId ? panel.querySelector('textarea')?.value : '';
     detailRevision = task.revision;
+    detailRetests = diagnosis?.retests.length ?? 0;
+    currentDiagnosis = diagnosis ? { task, diagnosis } : undefined;
     panel.dataset.task = taskId;
     panel.innerHTML = `
       <header class="panel-head"><div><button class="button quiet detail-back" data-action="back">返回任务列表</button><h2>${escape(task.title)}</h2></div>${statusTag(task.status)}</header>
       <div class="panel-content stack">
         <div class="detail-meta"><span>${escape(task.region)} · ${escape(task.store)}</span><span>${escape(task.category)}</span><span>截止 ${escape(task.due)}</span></div>
         <div><h3>整改要求</h3><p class="description">${escape(task.description)}</p></div>
+        ${health.taskMarkup(task, diagnosis)}
         ${taskAction(task)}
         <div class="stack"><h3>整改与复核记录</h3><ol class="history">${events.map(event => `
           <li class="event">
@@ -340,7 +365,8 @@ async function renderDetail() {
   }
 }
 
-function switchView(next) {
+function switchView(next, healthArgs) {
+  if (next !== 'health') health.leave();
   view = next;
   for (const button of app.querySelectorAll('[data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
@@ -348,16 +374,24 @@ function switchView(next) {
   }
   const tasks = next === 'tasks';
   byId('tasks-view').hidden = !tasks;
-  byId('org-view').hidden = tasks;
+  byId('org-view').hidden = next !== 'organization';
+  byId('health-view').hidden = next !== 'health';
   if (byId('new-task')) byId('new-task').hidden = !tasks;
   const [title, description] = roleCopy[dashboard.actor.role];
-  byId('view-title').textContent = tasks ? title : '组织与账号';
-  byId('view-copy').textContent = tasks ? description : '设置区域与门店，邀请指定邮箱加入，控制账号能查看的范围。';
+  const descriptions = {
+    tasks: [title, description],
+    organization: ['组织与账号', '设置区域与门店，邀请指定邮箱加入，控制账号能查看的范围。'],
+    health: ['AI 运营台与门店体检', '从原始数据发现问题，查看九宫格打法、整改草稿与前后变化。']
+  };
+  byId('view-title').textContent = descriptions[next][0];
+  byId('view-copy').textContent = descriptions[next][1];
   if (tasks) {
     renderTaskList();
     renderDetail();
-  } else {
+  } else if (next === 'organization') {
     renderOrganization();
+  } else {
+    health.enter(healthArgs);
   }
 }
 
@@ -465,6 +499,10 @@ async function compressPhoto(file) {
 
 app.addEventListener('submit', async event => {
   const form = event.target;
+  if (form.dataset.healthForm) {
+    await health.handleSubmit(event);
+    return;
+  }
   if (!form.dataset.form) return;
   event.preventDefault();
   if (form.dataset.saving) return;
@@ -528,8 +566,12 @@ app.addEventListener('submit', async event => {
   }
 });
 
-app.addEventListener('change', event => {
+app.addEventListener('change', async event => {
   const control = event.target;
+  if (view === 'health') {
+    try { await health.handleChange(control); } catch (error) { if (!expired(error)) notify(error.message); }
+    return;
+  }
   if (control.id === 'status-filter') {
     status = control.value;
     renderTaskList();
@@ -549,6 +591,11 @@ app.addEventListener('click', async event => {
   if (!control) return;
   const action = control.dataset.action;
   try {
+    if (view === 'health') await health.handleClick(control);
+    if (control.dataset.healthReport) switchView('health', { reportId: control.dataset.healthReport, mode: 'report' });
+    if (control.dataset.retest && currentDiagnosis?.task.id === control.dataset.retest) {
+      switchView('health', { reportId: currentDiagnosis.diagnosis.baseline.id, retest: currentDiagnosis, mode: 'report' });
+    }
     if (control.dataset.auth) renderAuth(control.dataset.auth);
     if (control.dataset.view) switchView(control.dataset.view);
     if (control.dataset.status) {

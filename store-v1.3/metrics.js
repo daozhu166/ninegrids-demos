@@ -422,6 +422,12 @@
         if (Object.hasOwn(override.raw ?? {}, key)) raw[key] = override.raw[key];
       }
     }
+    return measureRaw(metricId, raw, override);
+  }
+
+  function measureRaw(metricId, inputs = {}, override = {}) {
+    const spec = specs[metricId];
+    const raw = Object.fromEntries(spec.fields.map(({key}) => [key, inputs[key] ?? null]));
     const fieldsPresent = Object.values(raw).every((value) => finite(value) && value >= 0);
     const calculated = fieldsPresent ? calculators[metricId](raw) : null;
     const value = finite(calculated) ? calculated : null;
@@ -529,5 +535,5 @@
     };
   }
 
-  window.NGMetrics = { roles, stores, periods, specs, getMetric, getReport };
+  globalThis.NGMetrics = { roles, stores, periods, specs, getMetric, getReport, measureRaw, weightedAverage };
 })();
