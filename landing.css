@@ -1,0 +1,28 @@
+:root {color-scheme:light;font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#2b2233;background:#f7f4fa}
+* {box-sizing:border-box}
+body {margin:0}
+.page {max-width:1180px;margin:auto;padding:24px clamp(14px,4vw,42px)}
+.brand {display:flex;align-items:center;gap:.63rem;font-size:1.35rem;font-weight:780;letter-spacing:-.03em;margin-bottom:20px}
+.mark {display:grid;place-items:center;min-width:2.1rem;height:2.1rem;background:#ffcc76;color:#2c2234;border-radius:.66rem;font-size:1.45rem}
+.hero {border-radius:24px;isolation:isolate;overflow:hidden;background:#281b30;color:#fff;min-height:315px;display:grid;align-content:center;padding:clamp(23px,5vw,62px);position:relative}
+.hero::before {content:"";position:absolute;z-index:-2;inset:0 0 0 40%;background:url('store-v1.3/assets/restaurant-stories.webp') no-repeat 0 17% / 200% auto}
+.hero::after {content:"";position:absolute;z-index:-1;inset:0;background:linear-gradient(90deg,#281b30 12%,#281b30e8 42%,#281b3030 100%)}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(1.9rem,5vw,3.5rem);letter-spacing:-.04em;line-height:1.18}
+.hero p {max-width:28rem;color:#f2e9f5;line-height:1.6;margin:.75rem 0 1.2rem}
+.button {min-height:43px;padding:.52rem .79rem;display:inline-flex;align-items:center;justify-content:center;border:1px solid #d4c4e1;border-radius:.64rem;color:#573b83;background:#f8f2fd;text-decoration:none;font-weight:700;width:max-content;max-width:100%}
+.button:hover {background:#ede1fa}
+.button:focus-visible {outline:3px solid #8355c4;outline-offset:3px}
+.primary {background:#ffcf7e;border-color:#ffcf7e;color:#382119}
+.primary:hover {background:#ffdfaa}
+.demos {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+.demos article {border:1px solid #e5dceb;background:#fff;border-radius:17px;padding:19px;display:grid;gap:.65rem;grid-template-rows:auto 1fr auto}
+.demos h2 {font-size:1.22rem}
+.demos p,footer {color:#665b6d;line-height:1.65}
+footer {font-size:.89rem}
+@media(max-width:700px) {
+  .page {padding-top:14px}
+  .hero {min-height:238px}
+  .hero::before {left:17%}
+  .demos {grid-template-columns:1fr}
+}
