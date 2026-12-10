@@ -292,7 +292,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
         ${range ? '<p class="muted">基线：' + week(range) + ' · 本任务：' + escape(finding.title) + '。复测用同一口径，周期等长且不重叠。</p>' : ''}
         <div class="health-fields">
           <label>门店<select required name="store" ${range ? 'disabled' : ''}>${options(stores)}</select></label>
-          <label>数据类型<select name="dataset" ${range ? 'disabled' : ''}><option value="field">现场数据</option><option value="sample">样例数据</option></select></label>
+          <label>数据类型<select name="datasetKind" ${range ? 'disabled' : ''}><option value="field">现场数据</option><option value="sample">样例数据</option></select></label>
           <label>开始日期<input name="start" type="date" required value="${start}"></label>
           <label>结束日期<input name="end" type="date" required value="${end}"></label>
           <label>数据来源与口径<input name="source" required minlength="2" maxlength="100" placeholder="例如 POS 周报与晚班巡检 / 堂食 18–21 点" value="${escape(range?.source ?? '')}" ${range ? 'readonly' : ''}></label>
@@ -310,7 +310,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     const form = dialog.querySelector('form');
     form.elements.store.value = retest?.task.store_id || stores[0].id;
     if (range) {
-      form.elements.dataset.value = range.dataset;
+      form.elements.datasetKind.value = range.dataset;
       if (finding.kind === 'inspection') addInspection(dialog, { name: finding.title, metricId: finding.metricId });
       else addMetric(dialog, finding.metricId);
     }
@@ -328,7 +328,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     const sampleCheck = { name: '冷藏标签与效期', metricId: 'O7-02', result: 'fail', critical: true, evidence: 'DEMO-CHECK-01' };
     if (!after) {
       metricList.replaceChildren();
-      form.elements.dataset.value = 'sample';
+      form.elements.datasetKind.value = 'sample';
       form.elements.source.value = '样例 POS 周报与门店巡检';
       form.elements.end.value = dayAfter(localDay(), -7);
       form.elements.start.value = dayAfter(form.elements.end.value, -6);
@@ -380,7 +380,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       evidence: read(entry, 'item-evidence'), critical: entry.querySelector('[name="item-critical"]').checked
     }));
     return {
-      store: form.elements.store.value, dataset: form.elements.dataset.value,
+      store: form.elements.store.value, dataset: form.elements.datasetKind.value,
       start: form.elements.start.value, end: form.elements.end.value, source: form.elements.source.value,
       task: form.dataset.taskId || undefined, submission: form.dataset.submission, measurements, inspections
     };
@@ -388,7 +388,8 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
 
   async function handleSubmit(event) {
     const form = event.target;
-    if (!form.dataset.healthForm) return false;
+    const kind = form.getAttribute('data-health-form');
+    if (!kind) return false;
     event.preventDefault();
     if (updating) return true;
     const button = form.querySelector('button[type="submit"]');
@@ -397,8 +398,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     button.disabled = true;
     error.hidden = true;
     try {
-      const intake = form.dataset.healthForm === 'intake';
-      if (intake) {
+      if (kind === 'intake') {
         const payload = intakePayload(form);
         const result = await api('/health/reports', { method: 'POST', data: payload });
         selected = result.id;

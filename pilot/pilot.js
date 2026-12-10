@@ -1,4 +1,4 @@
-import { createHealthUI } from './health-ui.js';
+import { createHealthUI } from './health-ui.js?v=1.5.1';
 
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';
 const SESSION_KEY = 'ninegrids-pilot-session';
@@ -499,7 +499,7 @@ async function compressPhoto(file) {
 
 app.addEventListener('submit', async event => {
   const form = event.target;
-  if (form.dataset.healthForm) {
+  if (form.hasAttribute('data-health-form')) {
     await health.handleSubmit(event);
     return;
   }
