@@ -58,7 +58,7 @@ export function createAnalysis(metrics, catalog, watchRules) {
     const operationalStep = firstTactic ? '现场验证打法 ' + firstTactic.id + '「' + firstTactic.name + '」：' + firstTactic.steps : '';
     const nextStep = finding.kind === 'inspection'
       ? '复测时按原检查项和记录口径复查，记录结果和证据编号。'
-      : '复测继续使用同口径计算「' + spec.name + '」，并与本次体检基线对比。';
+      : '复测继续使用同期口径的「' + (finding.kind === 'pos' ? 'POS 日报' : spec.name) + '」，并与本次体检基线对比。';
     const steps = [
       '核对依据：' + finding.reasons.join('；') + '。',
       finding.severity === 'critical' ? '由值班负责人立即核实并按已发布的门店食安 SOP 处置，记录处置时间和负责人。' : '由店长确认影响范围和可能原因，记录负责人与完成时间。',
@@ -72,6 +72,20 @@ export function createAnalysis(metrics, catalog, watchRules) {
     const items = Object.entries(input.measurements).map(([id, raw]) => measure(id, raw));
     const available = items.filter(item => item.score !== null);
     const findings = [];
+    if (input.pos) {
+      const comparable = history.map(item => item.ingestion?.pos?.netSales).filter(Number.isFinite);
+      if (comparable.length >= 4) {
+        const center = median(comparable);
+        const mad = median(comparable.map(value => Math.abs(value - center)));
+        if (center - input.pos.netSales > Math.max(Math.abs(center) * .05, 3 * 1.4826 * mad)) {
+          findings.push({
+            key: 'pos-net-sales', kind: 'pos', metricId: 'O1-03', title: '同店 POS 净销售低于近期基线',
+            reasons: ['当期 ' + input.pos.currency + ' ' + input.pos.netSales, '最近 ' + comparable.length + ' 期同源中位数 ' + input.pos.currency + ' ' + currentRound(center)],
+            mapping: mapping('O1-03'), severity: 'warning', anomaly: { center: currentRound(center), count: comparable.length }, auditRefs: []
+          });
+        }
+      }
+    }
     for (const measurement of items) {
       const invalid = measurement.status === '缺证据';
       const critical = measurement.status === '红线';
@@ -164,7 +178,8 @@ export function createAnalysis(metrics, catalog, watchRules) {
     }
     return {
       compatible: true, beforeScore, afterScore, scoreDelta: afterScore === null ? null : currentRound(afterScore - beforeScore, 1),
-      comparedCount: afterScores.length, rows, safety, inspectionComparison
+      comparedCount: afterScores.length, rows, safety, inspectionComparison,
+      pos: before.snapshot.ingestion?.pos && after.snapshot.ingestion?.pos ? { before: before.snapshot.ingestion.pos, after: after.snapshot.ingestion.pos } : null
     };
   }
 

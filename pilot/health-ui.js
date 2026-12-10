@@ -37,6 +37,8 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
   let listRequest = 0;
   let detailRequest = 0;
   let updating = false;
+  let stopModel;
+  let modelRequest = 0;
   const panel = () => document.querySelector('#health-view');
   const get = (selector) => panel()?.querySelector(selector);
   const errorBox = '<p class="form-error" role="alert" hidden></p>';
@@ -50,6 +52,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     const rows = [...matched, ...(finding ? remaining : comparison.rows)];
     return `
       ${comparison.comparedCount ? `<div class="health-compare-score"><strong>${score(comparison.beforeScore)} → ${score(comparison.afterScore)}</strong><span>${deltaValue(comparison.scoreDelta, '分')} · ${comparison.comparedCount} 项共同指标</span></div>` : ''}
+      ${comparison.pos ? `<div class="health-audit-delta"><strong>POS 同周期净销售</strong><span>${escape(comparison.pos.before.currency)} ${comparison.pos.before.netSales} → ${comparison.pos.after.netSales} · 订单 ${comparison.pos.before.orders} → ${comparison.pos.after.orders}</span></div>` : ''}
       ${rows.length ? `<div class="health-table-scroll"><table class="health-table">
         <thead><tr><th scope="col">指标</th><th scope="col">基线</th><th scope="col">本期</th><th scope="col">变化</th></tr></thead>
         <tbody>${rows.map(row => `<tr><th scope="row">${escape(row.name)}${matched.includes(row) ? ' · 本任务' : ''}</th>
@@ -58,7 +61,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       ${(comparison.safety || []).map(row => `<div class="health-audit-delta"><strong>${escape(row.name)} · 关键未闭环记录</strong><span>${row.before} 项 → ${row.after} 项</span></div>`).join('')}
       ${comparison.inspectionComparison.map(row => `<div class="health-audit-delta"><strong>${escape(row.name)}</strong>
       <span>合格 ${row.before.passed}/${row.before.count} → ${row.after.passed}/${row.after.count} · 关键项 ${row.before.critical} → ${row.after.critical} · 有据 ${row.before.evidence}/${row.before.count} → ${row.after.evidence}/${row.after.count}</span></div>`).join('')}
-      ${!rows.length && !comparison.inspectionComparison.length && !(comparison.safety || []).length ? '<p class="muted">两个周期没有共同可比较的指标。</p>' : ''}`;
+      ${!rows.length && !comparison.pos && !comparison.inspectionComparison.length && !(comparison.safety || []).length ? '<p class="muted">两个周期没有共同可比较的指标。</p>' : ''}`;
   }
 
   function taskMarkup(task, diagnosis) {
@@ -112,6 +115,8 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     active = false;
     listRequest++;
     detailRequest++;
+    modelRequest++;
+    stopModel?.();
     if (reset) {
       selected = undefined;
       detail = undefined;
@@ -129,7 +134,8 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     const scoped = filter ? reports.filter(report => report.store_id === filter) : reports;
     const linked = initial && selected && !scoped.some(report => report.id === selected);
     if (!linked && !scoped.some(report => report.id === selected)) selected = scoped[0]?.id;
-    const pending = reports.find(report => report.id === selected)?.pending;
+    const selectedReport = reports.find(report => report.id === selected);
+    const pending = selectedReport ? selectedReport.pending + ':' + selectedReport.model_at : '';
     const pendingChanged = pending !== selectedPending;
     selectedPending = pending;
     const digest = JSON.stringify({ scoped, selected });
@@ -166,17 +172,32 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     if (!detail || !selected || detail.report.id !== selected) return;
     const { report, comparison, baseline, finding } = detail;
     const { snapshot } = report;
+    const sourceLabel = snapshot.ingestion ? snapshot.ingestion.sources.map(feed => feed.name).join('、') : report.source;
     get('#health-detail').innerHTML = `
       <div class="health-report-heading">
-        <div><p class="eyebrow">${report.task_id ? '任务复测' : '门店体检'}</p><h2>${escape(report.store)}</h2><p class="small muted">${week(report)} · ${datasetLabel(report.dataset)} · ${escape(report.source)}</p></div>
+        <div><p class="eyebrow">${report.task_id ? '任务复测' : '门店体检'}</p><h2>${escape(report.store)}</h2><p class="small muted">${week(report)} · ${datasetLabel(report.dataset)} · ${escape(sourceLabel)}</p></div>
         <div class="health-score"><strong>${snapshot.score ?? '—'}</strong><span>本期综合分</span></div>
       </div>
+      ${snapshot.ingestion ? renderProvenance(snapshot.ingestion) : ''}
       ${tab === 'findings' ? renderFindings() : renderMetrics(snapshot, comparison)}
       ${tab === 'report' ? `<section class="stack health-compare"><h3>${report.task_id ? '整改前后对比' : '与上次同口径体检对比'}</h3>
         ${baseline ? '<div class="actions"><span class="muted small">基线 ' + week(baseline) + '</span><button class="button quiet" data-health-select="' + baseline.id + '">打开基线</button></div>' : ''}
         ${comparisonMarkup(comparison, finding)}
         ${report.task_id ? '<div><button class="button secondary" data-health-task="' + report.task_id + '">返回整改任务</button></div>' : ''}</section>
         ${renderInspections(snapshot.inspections)}` : ''}`;
+  }
+
+  function renderProvenance(ingestion) {
+    const sales = ingestion.pos;
+    return `<section class="health-task-link stack">
+      ${sales ? `<div class="feed-summary">
+        <div><span>POS 净销售</span><strong>${escape(sales.currency)} ${sales.netSales}</strong></div>
+        <div><span>完成订单</span><strong>${sales.orders}</strong></div>
+        <div><span>每单净销售</span><strong>${sales.average ?? '—'}</strong></div></div>` : ''}
+      <details><summary>原始数据来源与批次 · ${ingestion.sources.reduce((sum, feed) => sum + feed.records.length, 0)} 条</summary>
+        ${ingestion.sources.map(feed=>`<div class="health-tactic"><strong>${escape(feed.name)}</strong><ul>
+          ${feed.records.map(entry=>`<li>${escape(entry.day)} · ${escape(entry.id)} · 批次 ${escape(entry.batch.slice(0, 8))}</li>`).join('')}</ul></div>`).join('')}
+      </details></section>`;
   }
 
   function renderMetrics(snapshot, comparison) {
@@ -214,7 +235,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
   }
 
   function renderFindings() {
-    const { drafts, report } = detail;
+    const { drafts, report, advice = [] } = detail;
     const { snapshot } = report;
     const byKey = new Map(drafts.map(draft => [draft.finding_key, draft]));
     const hq = getDashboard().actor.role === 'hq';
@@ -224,6 +245,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       ${snapshot.findings.length ? snapshot.findings.map(finding => {
         const draft = byKey.get(finding.key);
         const mapping = finding.mapping;
+        const generated = advice.find(item => item.finding_key === finding.key);
         return `<article class="health-finding stack">
           <div class="health-section-head"><h3>${escape(finding.title)}</h3>${badge(severities[finding.severity], 'health-' + finding.severity)}</div>
           <p>${escape(finding.reasons.join('；'))}</p>
@@ -233,6 +255,13 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
             ${mapping.tactics.map(tactic => `<div class="health-tactic"><strong>${escape(tactic.id + ' ' + tactic.name)}</strong><p>${escape(tactic.steps)}</p>
             <p class="small muted">${escape(tactic.applicability)} · ${escape(tactic.source)}</p></div>`).join('')}
           </details>
+          <div class="actions"><button class="button secondary" data-run-model="${escape(finding.key)}">${generated ? '重跑大模型诊断' : '用大模型解释与拟稿'}</button></div>
+          ${generated ? `<div class="health-model stack">
+            <div class="health-section-head"><strong>大模型诊断</strong>${badge(generated.model_id)}</div>
+            <p>${escape(generated.explanation)}</p><p class="prewrap">${escape(generated.action)}</p>
+            <div class="small muted">${generated.tacticOrigin === 'rule' ? '规则候选' : '模型推荐'} ${escape(generated.matchedTactics.map(tactic => tactic.id + ' ' + tactic.name).join('、'))}</div>
+            <details><summary>查看引用证据 · ${generated.facts.length} 项</summary><ul>${generated.facts.map(fact => '<li>[' + escape(fact.id) + '] ' + escape(fact.label) + ' · ' + escape(fact.detail) + '</li>').join('')}</ul></details>
+          </div>` : ''}
           ${draft ? `<div class="health-draft">
             <div class="health-section-head"><strong>${escape(draft.title)}</strong>${badge(draft.task_id ? '已下发' : draft.dismissed_at ? '已搁置' : '待总部确认')}</div>
             <details><summary>查看整改要求</summary><p class="prewrap">${escape(draft.description)}</p></details>
@@ -353,6 +382,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
   function openDraft(draft) {
     const dialog = get('#health-dialog');
     const finding = detail.report.snapshot.findings.find(item => item.key === draft.finding_key);
+    const generated = detail.advice?.find(item => item.finding_key === draft.finding_key);
     dialog.innerHTML = `
       <div class="dialog-head"><h2 id="health-dialog-title">总部确认整改任务</h2><button type="button" class="button quiet" data-health="close">关闭</button></div>
       <div class="stack">
@@ -360,7 +390,8 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
         <p class="small muted">体检依据：${escape(finding.reasons.join('；'))}</p>
         <form data-health-form="publish" data-draft-id="${draft.id}" class="form-grid">
           <label>任务标题<input name="title" required minlength="2" maxlength="100" value="${escape(draft.title)}"></label>
-          <label>整改要求<textarea name="description" required minlength="4" maxlength="2000" rows="7">${escape(draft.description)}</textarea></label>
+          ${generated ? '<p class="small muted">已载入大模型草稿 · ' + escape(generated.model_id) + '。可修改后确认。</p>' : ''}
+          <label>整改要求<textarea name="description" required minlength="4" maxlength="2000" rows="7">${escape(generated?.draftDescription || draft.description)}</textarea></label>
           <label>运营分类<select name="category" required>${options(categories.map(name => ({ id: name, name })))}</select></label>
           <label>截止日期<input type="date" name="due" required value="${dayAfter(localDay(), 3)}"></label>
           ${errorBox}<div class="actions"><button class="button primary" type="submit">确认并下发到门店</button></div>
@@ -368,6 +399,83 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       </div>`;
     dialog.querySelector('select').value = draft.category;
     dialog.showModal();
+  }
+
+  async function openModel(key) {
+    stopModel?.();
+    const dialog = get('#health-dialog');
+    const reportId = detail.report.id;
+    const request = ++modelRequest;
+    const path = '/model/reports/' + reportId + '/' + key;
+    dialog.innerHTML = `<div class="dialog-head"><h2 id="health-dialog-title">大模型诊断与拟稿</h2><button type="button" class="button quiet" data-health="close">关闭</button></div>
+      <div class="stack" id="model-body"><p class="muted">正在取得当期依据与可比历史…</p></div>`;
+    dialog.showModal();
+    const ready = async () => {
+      const basis = await api(path);
+      if (!active || request !== modelRequest || !dialog.open) return;
+      const area = dialog.querySelector('#model-body');
+      area.innerHTML = `
+        <p>将带入 ${basis.facts.length} 条证据、${basis.historical} 期可比历史，以及 ${basis.tactics.length} 个候选打法。</p>
+        <p class="small muted">本机 Qwen 首次约下载 512 MB 公共权重，经营数据在浏览器内推理。首次运行适合使用桌面浏览器。</p>
+        <div class="actions"><button type="button" class="button primary" data-model-provider="local">运行本机 Qwen</button>
+        ${basis.cloud ? '<button type="button" class="button secondary" data-model-provider="cloud">用云端模型</button>' : ''}</div>
+        ${basis.cloud ? '<p class="small muted">云端模式会将上述指标和引用内容发给已配置的模型服务。</p>' : ''}
+        <p class="small muted" id="model-progress" role="status"></p>`;
+      for (const button of area.querySelectorAll('[data-model-provider]')) {
+        button.addEventListener('click', async () => {
+          const progress = area.querySelector('#model-progress');
+          const buttons = area.querySelectorAll('button');
+          for (const item of buttons) item.disabled = true;
+          try {
+            let payload;
+            if (button.dataset.modelProvider === 'cloud') {
+              progress.textContent = '正在调用云端模型核对历史与打法…';
+              await api(path, { method: 'POST', data: { provider: 'cloud' } });
+            } else {
+              payload = await runLocal(basis, (message) => { progress.textContent = message; });
+              if (request !== modelRequest || !dialog.open) return;
+              await api(path, { method: 'POST', data: payload });
+            }
+            if (request !== modelRequest || !dialog.open) return;
+            dialog.close();
+            await sync(true);
+            notify('模型诊断与证据已保存，整改草稿可供总部确认');
+          } catch (problem) {
+            if (!expired(problem)) {
+              progress.className = 'form-error';
+              progress.textContent = problem.message;
+            }
+          } finally { for (const item of buttons) item.disabled = false; }
+        });
+      }
+    };
+    try { await ready(); }
+    catch (problem) {
+      if (!expired(problem) && active && request === modelRequest && dialog.querySelector('#model-body')) dialog.querySelector('#model-body').textContent = problem.message;
+    }
+  }
+
+  function runLocal(basis, progress) {
+    const worker = new Worker(new URL('./model-worker.js?v=1.6', import.meta.url), { type: 'module' });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        finish(reject, new Error('本机模型运行超时，请检查网络和设备资源后重试'));
+      }, 240_000);
+      const finish = (callback, value) => {
+        clearTimeout(timer);
+        worker.terminate();
+        stopModel = undefined;
+        callback(value);
+      };
+      stopModel = () => finish(reject, new Error('已停止本机推理'));
+      worker.onmessage = ({data}) => {
+        if (data.type === 'progress') progress(data.text);
+        if (data.type === 'result') finish(resolve, data.result);
+        if (data.type === 'error') finish(reject, new Error(data.text));
+      };
+      worker.onerror = () => finish(reject, new Error('浏览器未能启动推理运行时，请使用新版桌面浏览器'));
+      worker.postMessage(basis);
+    });
   }
 
   function intakePayload(form) {
@@ -444,6 +552,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       await sync(true);
     }
     if (control.dataset.healthTask) await onTask(control.dataset.healthTask);
+    if (control.dataset.runModel) await openModel(control.dataset.runModel);
     if (control.dataset.reviewDraft) openDraft(detail.drafts.find(draft => draft.id === control.dataset.reviewDraft));
     if (control.dataset.dismissDraft && confirm('确认搁置这份草稿？原始体检记录会保留。')) {
       await api('/health/drafts/' + control.dataset.dismissDraft + '/dismiss', { method: 'POST', data: {} });
@@ -453,7 +562,10 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
     if (control.dataset.drop) control.closest('fieldset').remove();
     const action = control.dataset.health;
     if (action === 'new') openIntake();
-    if (action === 'close') dialog.close();
+    if (action === 'close') {
+      stopModel?.();
+      dialog.close();
+    }
     if (action === 'add-inspection') addInspection(dialog);
     if (action === 'sample-before' || action === 'sample-after') fillSample(dialog, action === 'sample-after');
   }

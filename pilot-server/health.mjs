@@ -48,8 +48,8 @@ export function createHealthRoutes(core, analysis) {
     }));
   }
 
-  function readInspections(input) {
-    assert(Array.isArray(input) && input.length <= 20, '一次体检最多录入 20 条巡检');
+  function readInspections(input, limit = 20) {
+    assert(Array.isArray(input) && input.length <= limit, '一次体检最多录入 ' + limit + ' 条巡检');
     return input.map(row => {
       assert(row && Object.hasOwn(specs, row.metricId), '请选择巡检关联指标');
       assert(['pass', 'fail'].includes(row.result), '请选择巡检结果');
@@ -69,13 +69,13 @@ export function createHealthRoutes(core, analysis) {
     const finding = baseline.snapshot.findings.find(item => item.key === draft.finding_key);
     const retests = await list(db, 'SELECT id, start_day, end_day, snapshot, store_id, source, dataset FROM health_reports WHERE task_id = ? ORDER BY end_day DESC, created_at DESC', taskId);
     return {
-      baseline: { id: baseline.id, start_day: baseline.start_day, end_day: baseline.end_day, source: baseline.source, dataset: baseline.dataset },
+      baseline: { id: baseline.id, start_day: baseline.start_day, end_day: baseline.end_day, source: baseline.source, dataset: baseline.dataset, feeds: baseline.snapshot.ingestion?.sources.map(({id, kind}) => ({ id, kind })) || [] },
       finding,
       retests: retests.map(row => ({ id: row.id, start_day: row.start_day, end_day: row.end_day, comparison: analysis.compare(baseline, materialize(row), finding) }))
     };
   }
 
-  async function createReport(db, actor, body) {
+  async function createReport(db, actor, body, ingestion = null) {
     const store = await storeById(db, actor, field(body.store, 1, 60, '门店'));
     const reportId = body.submission || id();
     assert(typeof reportId === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(reportId), '提交编号无效');
@@ -87,8 +87,8 @@ export function createHealthRoutes(core, analysis) {
     const source = field(body.source, 2, 100, '数据来源与口径');
     assert(['field', 'sample'].includes(body.dataset), '请选择数据类型');
     const measurements = readMeasurements(body.measurements);
-    const inspections = readInspections(body.inspections);
-    assert(Object.keys(measurements).length || inspections.length, '至少录入一个经营指标或一条巡检');
+    const inspections = readInspections(body.inspections, ingestion ? 200 : 20);
+    assert(Object.keys(measurements).length || inspections.length || ingestion?.pos, '至少录入一个经营指标或一条巡检');
     const taskId = body.task ? field(body.task, 36, 36, '整改任务') : null;
     let linked;
     if (taskId) {
@@ -98,6 +98,7 @@ export function createHealthRoutes(core, analysis) {
       const draft = await query(db, 'SELECT * FROM health_drafts WHERE task_id = ?', taskId).first();
       assert(draft, '该任务没有可比较的体检基线', 409);
       const baseline = await reportById(db, actor, draft.report_id);
+      assert(Boolean(baseline.snapshot.ingestion) === Boolean(ingestion), '复测请沿用原任务的录入方式与数据源', 409);
       const finding = baseline.snapshot.findings.find(item => item.key === draft.finding_key);
       linked = { baseline, finding };
     }
@@ -114,14 +115,21 @@ export function createHealthRoutes(core, analysis) {
       boundary = report.start_day;
       if (history.length === 6) break;
     }
-    const snapshot = analysis.analyze({ measurements, inspections }, history.map(report => report.snapshot));
+    const snapshot = analysis.analyze({ measurements, inspections, pos: ingestion?.pos }, history.map(report => report.snapshot));
+    if (ingestion) snapshot.ingestion = ingestion;
+    if (ingestion) snapshot.financialHistory = history.filter(report => report.snapshot.ingestion?.pos).map(report => ({
+      start: report.start_day, end: report.end_day, ...report.snapshot.ingestion.pos
+    }));
     const stored = { id: reportId, store_id: store.id, dataset: body.dataset, source, start_day: start, end_day: end, snapshot };
     if (linked) {
       const comparison = analysis.compare(linked.baseline, stored, linked.finding);
       assert(comparison.compatible, '请选择与基线等长且不重叠的后续周期，保持同一口径和数据类型', 409);
-      const compared = linked.finding.kind === 'metric'
-        ? [...comparison.rows, ...comparison.safety].some(row => row.id === linked.finding.metricId)
-        : comparison.inspectionComparison.length > 0;
+      const comparableByKind = {
+        metric: [...comparison.rows, ...comparison.safety].some(row => row.id === linked.finding.metricId),
+        inspection: comparison.inspectionComparison.length > 0,
+        pos: Boolean(comparison.pos)
+      };
+      const compared = comparableByKind[linked.finding.kind];
       assert(compared, '复测必须录入与本任务匹配且可比较的指标或巡检项');
     }
     const now = Date.now();
@@ -131,7 +139,7 @@ export function createHealthRoutes(core, analysis) {
     ];
     if (!taskId) {
       // Each actionable finding has one saved draft; a linked retest remains part of its original task.
-      for (const finding of snapshot.findings.filter(item => item.draft)) {
+      for (const finding of snapshot.findings.filter(item => item.draft).slice(0, 50)) {
         const { title, description, category } = finding.draft;
         statements.push(query(db, 'INSERT INTO health_drafts VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)', id(), stored.id, finding.key, title, description, category, actor.id, now));
       }
@@ -146,21 +154,23 @@ export function createHealthRoutes(core, analysis) {
 
   async function reports(db, actor) {
     const [condition, ...args] = access(actor);
-    const scoped = await list(db, 'SELECT t.id, t.store_id, s.name AS store, t.start_day, t.end_day, t.source, t.dataset, t.task_id, t.created_at, json_extract(t.snapshot, \'$.score\') AS score, json_array_length(t.snapshot, \'$.findings\') AS findings, (SELECT COUNT(*) FROM health_drafts d WHERE d.report_id = t.id AND d.task_id IS NULL AND d.dismissed_at IS NULL) AS pending FROM health_reports t JOIN stores s ON s.id = t.store_id WHERE ' + condition + ' ORDER BY t.created_at DESC LIMIT 100', ...args);
+    const scoped = await list(db, 'SELECT t.id, t.store_id, s.name AS store, t.start_day, t.end_day, t.source, t.dataset, t.task_id, t.created_at, json_extract(t.snapshot, \'$.score\') AS score, json_array_length(t.snapshot, \'$.findings\') AS findings, (SELECT MAX(a.updated_at) FROM model_advice a WHERE a.report_id=t.id) AS model_at, (SELECT COUNT(*) FROM health_drafts d WHERE d.report_id = t.id AND d.task_id IS NULL AND d.dismissed_at IS NULL) AS pending FROM health_reports t JOIN stores s ON s.id = t.store_id WHERE ' + condition + ' ORDER BY t.created_at DESC LIMIT 100', ...args);
     return json({ reports: scoped });
   }
 
   async function reportDetail(db, actor, reportId) {
     const report = await reportById(db, actor, reportId);
     const drafts = await list(db, 'SELECT * FROM health_drafts WHERE report_id = ?', report.id);
+    const advice = (await list(db, 'SELECT finding_key, model_id, response, updated_at FROM model_advice WHERE report_id=?', report.id))
+      .map(({response, ...row}) => ({ ...row, ...JSON.parse(response) }));
     if (report.task_id) {
       const link = await taskLink(db, actor, report.task_id);
-      return json({ report, drafts, comparison: link.retests.find(item => item.id === report.id)?.comparison || null, baseline: link.baseline, finding: link.finding });
+      return json({ report, drafts, advice, comparison: link.retests.find(item => item.id === report.id)?.comparison || null, baseline: link.baseline, finding: link.finding });
     }
     const previous = materialize(await query(db, 'SELECT * FROM health_reports WHERE brand_id = ? AND store_id = ? AND dataset = ? AND source = ? AND end_day < ? AND julianday(end_day) - julianday(start_day) = julianday(?) - julianday(?) AND json_extract(snapshot, \'$.rulesVersion\') = ? ORDER BY end_day DESC, created_at DESC LIMIT 1',
       report.brand_id, report.store_id, report.dataset, report.source, report.start_day, report.end_day, report.start_day, report.snapshot.rulesVersion).first());
     return json({
-      report, drafts, comparison: analysis.compare(previous, report),
+      report, drafts, advice, comparison: analysis.compare(previous, report),
       baseline: previous ? { id: previous.id, start_day: previous.start_day, end_day: previous.end_day } : null
     });
   }
@@ -204,5 +214,5 @@ export function createHealthRoutes(core, analysis) {
     return json({ error: '找不到此页面' }, 404);
   }
 
-  return { route, taskLink };
+  return { route, taskLink, createReport, reportById, metricIds: Object.keys(specs) };
 }

@@ -3,6 +3,8 @@ import '../store-v1.3/ai-data.js';
 import '../headquarters/catalog.js';
 import { createAnalysis } from './analysis.mjs';
 import { createHealthRoutes } from './health.mjs';
+import { createFeedRoutes } from './feeds.mjs';
+import { createModelRoutes } from './model.mjs';
 
 const origin = 'https://daozhu166.github.io';
 const day = 86_400_000;
@@ -15,6 +17,8 @@ const hex = (bytes) => Array.from(new Uint8Array(bytes), n => n.toString(16).pad
 const digest = async (value) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
 const json = (value, status = 200) => Response.json(value, { status });
 const health = createHealthRoutes({ access, assert, field, id, json, list, query, readJson, requireRole, scopedTask, categories }, createAnalysis(globalThis.NGMetrics, globalThis.nineCatalog.ops, globalThis.NGAIOps.watchRules));
+const feeds = createFeedRoutes({ access, assert, digest, field, id, json, list, query, random, readJson, requireRole }, health);
+const model = createModelRoutes({ assert, field, id, json, list, query, readJson, throttle }, health);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -80,9 +84,9 @@ async function scopedTask(db, actor, taskId) {
   return task;
 }
 
-async function readJson(request) {
+async function readJson(request, cap = 12_000) {
   const input = await request.text();
-  assert(input.length <= 12_000, '表单数据过多', 413);
+  assert(input.length <= cap, '表单数据过多', 413);
   try {
     const value = JSON.parse(input);
     assert(value && typeof value === 'object' && !Array.isArray(value), '表单格式无法读取');
@@ -343,7 +347,8 @@ async function dispatch(request, env) {
   if (method === 'GET' && (pathname === '/' || pathname === '/api/health')) {
     await query(db, 'SELECT id FROM brands LIMIT 1').first();
     await query(db, 'SELECT id FROM health_reports LIMIT 1').first();
-    return json({ service: 'NineGrids Pilot', version: '1.5' });
+    await query(db, 'SELECT id FROM feed_connections LIMIT 1').first();
+    return json({ service: 'NineGrids Pilot', version: '1.6' });
   }
   if (method === 'POST') {
     const size = Number(request.headers.get('content-length') || 0);
@@ -351,9 +356,12 @@ async function dispatch(request, env) {
     if (pathname === '/api/login') return signIn(db, request);
     if (pathname === '/api/setup') return setup(db, request, env);
     if (pathname === '/api/join') return join(db, request);
+    if (pathname === '/api/data/push') return feeds.push(db, request);
   }
   const { actor, tokenHash } = await authenticate(db, request);
   if (pathname.startsWith('/api/health/')) return health.route(db, actor, request, pathname);
+  if (pathname.startsWith('/api/data/')) return feeds.route(db, actor, request, pathname);
+  if (pathname.startsWith('/api/model/')) return model.route(db, actor, request, pathname, env);
   if (method === 'GET' && pathname === '/api/dashboard') return dashboard(db, actor);
   if (method === 'GET' && pathname === '/api/accounts') return accounts(db, actor);
   if (method === 'POST' && pathname === '/api/logout') {

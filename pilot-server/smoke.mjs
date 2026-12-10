@@ -7,7 +7,7 @@ const hosted = process.argv[2];
 const localCode = 'test-local-ninegrids-long-bootstrap-code';
 const otherLocalCode = 'test-second-brand-long-bootstrap-code';
 const model = new DatabaseSync(':memory:');
-for (const migration of ['0000_pilot.sql', '0001_health.sql']) {
+for (const migration of ['0000_pilot.sql', '0001_health.sql', '0002_feeds.sql']) {
   model.exec(await readFile(new URL('./drizzle/' + migration, import.meta.url), 'utf8'));
 }
 const backing = {
@@ -195,7 +195,89 @@ async function healthFlow({ hq, hq2, manager, manager2, supervisor, other, store
   return { report, retest, title: draftBody.title };
 }
 
-assert.equal((await call('/health')).version, '1.5');
+async function dataFlow({ hq, hq2, manager, supervisor, other, store }) {
+  const make = async (kind) => post('/data/connections', { kind, store: store.id, dataset: 'sample', currency: 'SGD', name: 'QA ' + kind + ' ' + run }, hq, 201);
+  const { id: pos } = await make('pos');
+  const { id: inspection } = await make('inspection');
+  const posPath = '/data/connections/' + pos;
+  const reviewPath = '/data/connections/' + inspection;
+  await post(posPath + '/enable', {}, manager, 403);
+  await call(posPath + '/batches', { token: other, expected: 404 });
+  const {token: posPush} = await post(posPath + '/enable', {}, hq);
+  const posRow = (date, orders, sales) => ({ date, currency: 'SGD', net_sales: sales, orders, error_orders: 6, food_cost: 390, labor_cost: 320 });
+  await post('/data/push', { batch: '000-no-scope', rows: [posRow('2026-11-16', 70, 1200)] }, manager, 401);
+  const bulk = { batch: 'bulk-' + run, rows: [
+    { id: 'CHK-01', date: '2026-11-16', metric: 'O7-02', name: '冷藏温控记录', result: 'fail', critical: true, evidence: 'CHECK-001' },
+    { id: 'CHK-02', date: '2026-11-17', metric: 'O7-02', name: '冷藏温控记录', result: 'pass', evidence: 'CHECK-002' }
+  ] };
+  const bad = await post(reviewPath + '/upload', { ...bulk, rows: [{ ...bulk.rows[0], result: 'unknown' }] }, manager, 422);
+  assert.equal(bad.details[0].row, 2);
+  assert.equal((await post(reviewPath + '/upload', bulk, manager)).changed, 2);
+  assert.equal((await post(reviewPath + '/upload', bulk, manager)).replay, true);
+  await post(reviewPath + '/upload', { ...bulk, rows: [bulk.rows[0]] }, manager, 409);
+  const first = { batch: 'pos-first-' + run, rows: [posRow('2026-11-16', 70, 1200)] };
+  assert.equal((await post('/data/push', first, posPush)).changed, 1);
+  assert.equal((await post('/data/push', first, posPush)).replay, true);
+  const baseline = { store: store.id, pos, inspection, start: '2026-11-16', end: '2026-11-17' };
+  await post('/data/report', baseline, manager, 409);
+  const second = { batch: 'pos-second-' + run, rows: [
+    posRow('2026-11-17', 65, 1120), { ...posRow('2026-11-16', 71, 1201), updated_at: '2026-11-16T23:00:00Z' }
+  ] };
+  assert.equal((await post('/data/push', second, posPush)).changed, 2);
+  assert.equal((await post('/data/push', { ...first, batch: 'older-' + run }, posPush)).changed, 0);
+  assert.equal((await call(posPath + '/batches', { token: supervisor })).batches.length, 3);
+  await post('/data/push', { batch: 'prior-' + run, rows: [posRow('2026-11-14', 82, 1480), posRow('2026-11-15', 91, 1580)] }, posPush);
+  await post(reviewPath + '/upload', { batch: 'prior-check-' + run, rows: [
+    { ...bulk.rows[0], id: 'QA-BEFORE-01', date: '2026-11-14', result: 'pass', critical: false }
+  ] }, manager);
+  const prior = (await post('/data/report', { ...baseline, start: '2026-11-14', end: '2026-11-15' }, manager, 201)).id;
+  await post('/data/report', baseline, other, 404);
+  const { id: report } = await post('/data/report', baseline, manager, 201);
+  const path = '/health/reports/' + report;
+  const generated = await call(path, { token: hq2 });
+  assert.equal(generated.report.snapshot.ingestion.pos.netSales, 2321);
+  assert.equal(generated.report.snapshot.ingestion.pos.orders, 136);
+  assert.equal(generated.report.snapshot.ingestion.sources[1].records.length, 2);
+  assert.equal(generated.report.snapshot.items.find(item => item.id === 'O7-02').status, '红线');
+  const modelRoute = '/model/reports/' + report + '/audit-P01';
+  await call(modelRoute, { token: other, expected: 404 });
+  const context = await call(modelRoute, { token: manager });
+  assert.ok(context.facts.some(fact => fact.id === 'P01'));
+  assert.ok(context.facts.some(fact => fact.id === 'S0'));
+  assert.ok(context.facts.some(fact => fact.id === 'H1' && fact.report === prior));
+  assert.equal(context.localModel, 'Qwen2.5-0.5B-Instruct');
+  const suggestion = { provider: 'local', explanation: '标签核验记录显示当期有异常，原因需要在现场确认。', action: '由负责人复核冷藏标签和交接记录，记录复查结果并提交证据。', tactics: [context.tactics[0].id], evidence: ['R0', 'P01'] };
+  await post(modelRoute, { ...suggestion, tactics: ['T999'] }, manager, 422);
+  await post(modelRoute, { ...suggestion, evidence: ['R999'] }, manager, 422);
+  const advice = await post(modelRoute, suggestion, manager);
+  assert.match(advice.draftDescription, /\[P01\]/);
+  const view = await call(path, { token: hq2 });
+  assert.equal(view.advice.length, 1);
+  const draft = view.drafts.find(item => item.finding_key === 'audit-P01');
+  const approval = '/health/drafts/' + draft.id + '/publish';
+  const taskData = { title: 'QA 同步巡检整改 ' + run, description: advice.draftDescription, category: draft.category, due: '2027-12-20' };
+  await post(approval, taskData, manager, 403);
+  const {id: task} = await post(approval, taskData, hq, 201);
+  const taskPath = '/tasks/' + task;
+  const actual = await call(taskPath, { token: manager });
+  assert.equal(actual.task.title, taskData.title);
+  assert.equal(actual.diagnosis.baseline.feeds.length, 2);
+  await call(taskPath + '/submit', { token: manager, method: 'POST', form: upload(1, '已核对冷藏设施的现场记录') });
+  await post(taskPath + '/approve', { revision: 2 }, supervisor);
+  await post('/data/push', {batch:'post-task-' + run, rows:[posRow('2026-11-18', 85, 1400), posRow('2026-11-19', 91, 1460)]}, posPush);
+  await post(reviewPath + '/upload', {batch:'post-check-' + run, rows:[
+    { ...bulk.rows[0], id: 'QA-AFTER-01', date: '2026-11-18', result: 'pass', critical: false }
+  ]}, manager);
+  const retest = (await post('/data/report', { ...baseline, start: '2026-11-18', end: '2026-11-19', task }, manager, 201)).id;
+  const followup = await call('/health/reports/' + retest, { token: hq2 });
+  assert.equal(followup.comparison.pos.after.netSales, 2860);
+  assert.equal(followup.comparison.inspectionComparison[0].after.passed, 1);
+  await post(posPath + '/revoke', {}, hq);
+  await post('/data/push', { ...second, batch: 'revoked-' + run }, posPush, 401);
+  return { importedReport: report, modelFinding: 'audit-P01', pos, inspection };
+}
+
+assert.equal((await call('/health')).version, '1.6');
 await call('/dashboard', { method: 'OPTIONS', expected: 204 });
 await call('/dashboard', { expected: 401 });
 await call('/health', { origin: 'https://outside.test', expected: 403 });
@@ -215,8 +297,9 @@ if (process.argv.includes('--existing-qa')) {
   const supervisor = await join(hq, 'supervisor15', 'regional', store.region_id);
   const other = await join(hq, 'outside15', 'store', sibling.id);
   const result = await healthFlow({ hq, hq2, manager, manager2, supervisor, other, store });
-  if (process.argv.includes('--ui-check')) console.log(JSON.stringify({ ...result, hqEmail, password: hqPassword }));
-  console.log('Hosted V1.5 verified: same accounts, scope, real metric scores, inspection flags, tactic references, one HQ publication, evidence, and synced retest.');
+  const imported = await dataFlow({ hq, hq2, manager, supervisor, other, store });
+  if (process.argv.includes('--ui-check')) console.log(JSON.stringify({ ...result, ...imported, hqEmail, password: hqPassword }));
+  console.log('Hosted V1.6 verified: account scope, atomic CSV, push replay and revocation, evidence validation, HQ dispatch and retests.');
   process.exit(0);
 }
 const hqEmail = address('hq');
@@ -280,6 +363,7 @@ const deactivated = records.find(account => account.email === address('other-sto
 await post('/accounts/' + deactivated.id + '/disable', {}, hq);
 await call('/dashboard', { token: outsideManager, expected: 401 });
 await healthFlow({ hq, hq2: hqSecondDevice, manager, manager2, supervisor, other: outsideSupervisor, store });
+await dataFlow({ hq, hq2: hqSecondDevice, manager, supervisor, other: outsideSupervisor, store });
 await post('/logout', {}, manager);
 await call('/dashboard', { token: manager, expected: 401 });
 assert.equal((await detail(manager2)).task.status, 'closed');
@@ -291,4 +375,4 @@ if (!hosted) {
   await post('/tasks', task, unrelated, 400);
 }
 if (process.argv.includes('--ui-check')) console.log(JSON.stringify({ hqEmail, password, title: task.title }));
-console.log((hosted ? 'Hosted' : 'Local') + ' pilot verified: V1.4 scoped tasks, photos, and revocation; V1.5 scoped findings, drafts, HQ approval, audited retest and cross-device comparisons.');
+console.log((hosted ? 'Hosted' : 'Local') + ' pilot verified: scoped records, CSV and automatic receipts, grounded model payload validation, HQ approval, and synced retests.');

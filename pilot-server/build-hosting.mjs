@@ -5,8 +5,9 @@ import { runInNewContext } from 'node:vm';
 const target = process.argv[2];
 assert(target, 'Pass the Sites Worker entry file as the output path');
 const load = async (path) => readFile(new URL(path, import.meta.url), 'utf8');
-const [metricSource, watchSource, catalogSource, analysisSource, healthSource, workerSource] = await Promise.all([
-  load('../store-v1.3/metrics.js'), load('../store-v1.3/ai-data.js'), load('../headquarters/catalog.js'), load('./analysis.mjs'), load('./health.mjs'), load('./worker.mjs')
+const [metricSource, watchSource, catalogSource, analysisSource, healthSource, feedSchema, feedSource, modelSource, workerSource] = await Promise.all([
+  load('../store-v1.3/metrics.js'), load('../store-v1.3/ai-data.js'), load('../headquarters/catalog.js'), load('./analysis.mjs'), load('./health.mjs'),
+  load('../pilot/feed-schema.mjs'), load('./feeds.mjs'), load('./model.mjs'), load('./worker.mjs')
 ]);
 const catalogRuntime = {};
 runInNewContext(metricSource, catalogRuntime);
@@ -27,13 +28,13 @@ const projection = {
   tactics: pick(ops.tactics, ids.flatMap(id => specs[id].tactics))
 };
 const imports = /^import [^\r\n]+;\r?\n/gm;
+const plain = (source) => source.replace(imports, '').replace(/^export (?=function|const)/gm, '');
 const entry = [
-  '// Built from the public NineGrids V1.3 metric definitions and V1.5 server modules.',
+  '// Built from the public NineGrids V1.3 metric definitions and V1.6 server modules.',
   metricSource,
   'globalThis.NGAIOps = { watchRules: ' + JSON.stringify(catalogRuntime.NGAIOps.watchRules) + ' };',
   'globalThis.nineCatalog = { ops: ' + JSON.stringify(projection) + ' };',
-  analysisSource.replace('export function createAnalysis', 'function createAnalysis'),
-  healthSource.replace('export function createHealthRoutes', 'function createHealthRoutes'),
+  ...[analysisSource, healthSource, feedSchema, feedSource, modelSource].map(plain),
   workerSource.replace(imports, '')
 ].join('\n');
 await writeFile(target, entry);

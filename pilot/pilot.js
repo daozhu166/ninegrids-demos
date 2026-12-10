@@ -1,4 +1,5 @@
-import { createHealthUI } from './health-ui.js?v=1.5.2';
+import { createHealthUI } from './health-ui.js?v=1.6';
+import { createDataUI } from './data-ui.js?v=1.6';
 
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';
 const SESSION_KEY = 'ninegrids-pilot-session';
@@ -15,6 +16,7 @@ const app = document.querySelector('#app');
 const notice = document.querySelector('#notice');
 const invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
 const initialHealth = ['#health', '#ai'].includes(location.hash) ? location.hash : null;
+const initialData = location.hash === '#data';
 if (invitation) history.replaceState(null, '', location.pathname);
 let token = sessionStorage.getItem(SESSION_KEY) || '';
 let dashboard;
@@ -48,6 +50,10 @@ const health = createHealthUI({
     await refreshAfterWrite();
   }
 });
+const dataUI = createDataUI({
+  api, apiRoot: API, getDashboard: () => dashboard, escape, notify, expired, options,
+  onReport(id) { switchView('health', { reportId: id, mode: 'report' }); }
+});
 
 function notify(message) {
   clearTimeout(notificationTimer);
@@ -77,7 +83,11 @@ async function api(path, { method = 'GET', data, form, anonymous = false, photo 
   }
   if (response.ok && photo) return response.blob();
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(payload.error || '服务暂不可用，请稍后重试', response.status);
+  if (!response.ok) {
+    const error = new ApiError(payload.error || '服务暂不可用，请稍后重试', response.status);
+    error.details = payload.details;
+    throw error;
+  }
   return payload;
 }
 
@@ -98,6 +108,7 @@ function clearSession() {
   organizationRequest++;
   inviteUrl = '';
   health.leave({ reset: true });
+  dataUI.leave();
   clearPhotos();
 }
 
@@ -120,10 +131,10 @@ function renderAuth(mode = invitation ? 'join' : 'login') {
       <section class="auth-hero">
         <a class="brand-link" href="../"><span class="mark" aria-hidden="true">▦</span> NineGrids</a>
         <div class="auth-copy">
-          <p class="edition">运营九宫格 · 协同试用 V1.5</p>
+          <p class="edition">运营九宫格 · 协同试用 V1.6</p>
           <h1>门店体检与整改</h1>
-          <p>录入巡检和经营数据，查看 AI 诊断并确认整改任务。门店提交证据，区域督导复核，再用同一口径复测。</p>
-          <div class="auth-steps"><span>体检诊断</span><span>总部下发</span><span>区域复核</span><span>门店复测</span></div>
+          <p>导入或自动同步 POS 日报与门店巡检。用大模型对照历史经营数据，再由总部确认整改任务。</p>
+          <div class="auth-steps"><span>数据接入</span><span>大模型诊断</span><span>总部下发</span><span>门店复测</span></div>
         </div>
         <span class="edition">NineGrids 运营体系</span>
       </section>
@@ -161,6 +172,7 @@ function renderShell() {
         <nav aria-label="工作台导航">
           <button data-view="tasks">整改任务</button>
           <button data-view="health">AI 运营台与体检</button>
+          <button data-view="data">数据接入</button>
           ${actor.role === 'hq' ? '<button data-view="organization">组织与账号</button>' : ''}
         </nav>
         <div class="role-stamp"><strong>${roleLabels[actor.role]}</strong><span>${escape(scope)}</span></div>
@@ -177,7 +189,7 @@ function renderShell() {
         </header>
         <p class="sync-error" id="sync-error" hidden></p>
         <section class="intro">
-          <div><div class="eyebrow">运营九宫格 · V1.5</div><h1 id="view-title">${heading}</h1><p class="muted" id="view-copy">${description}</p></div>
+          <div><div class="eyebrow">运营九宫格 · V1.6</div><h1 id="view-title">${heading}</h1><p class="muted" id="view-copy">${description}</p></div>
           ${actor.role === 'hq' ? '<button class="button primary" id="new-task" data-action="new-task">＋ 下发任务</button>' : ''}
         </section>
         <section id="tasks-view" aria-label="整改任务">
@@ -196,10 +208,12 @@ function renderShell() {
         </section>
         <section id="org-view" hidden aria-label="组织与账号"></section>
         <section id="health-view" hidden aria-label="AI 运营台与门店体检"></section>
+        <section id="data-view" hidden aria-label="POS 与巡检数据接入"></section>
       </main>
       <dialog id="task-dialog" aria-labelledby="task-dialog-heading"></dialog>
     </div>`;
-  if (initialHealth) switchView('health', { mode: initialHealth === '#ai' ? 'findings' : 'report' });
+  if (initialData) switchView('data');
+  else if (initialHealth) switchView('health', { mode: initialHealth === '#ai' ? 'findings' : 'report' });
   else switchView('tasks');
 }
 
@@ -367,6 +381,7 @@ async function renderDetail() {
 
 function switchView(next, healthArgs) {
   if (next !== 'health') health.leave();
+  if (next !== 'data') dataUI.leave();
   view = next;
   for (const button of app.querySelectorAll('[data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
@@ -376,12 +391,14 @@ function switchView(next, healthArgs) {
   byId('tasks-view').hidden = !tasks;
   byId('org-view').hidden = next !== 'organization';
   byId('health-view').hidden = next !== 'health';
+  byId('data-view').hidden = next !== 'data';
   if (byId('new-task')) byId('new-task').hidden = !tasks;
   const [title, description] = roleCopy[dashboard.actor.role];
   const descriptions = {
     tasks: [title, description],
     organization: ['组织与账号', '设置区域与门店，邀请指定邮箱加入，控制账号能查看的范围。'],
-    health: ['AI 运营台与门店体检', '从原始数据发现问题，查看九宫格打法、整改草稿与前后变化。']
+    health: ['AI 运营台与门店体检', '从巡检和经营数据发现问题，用模型核对历史证据、匹配打法并拟稿。'],
+    data: ['POS 与巡检数据接入', '导入文件或接收外部推送，查看来源回执，并生成门店体检。']
   };
   byId('view-title').textContent = descriptions[next][0];
   byId('view-copy').textContent = descriptions[next][1];
@@ -390,6 +407,8 @@ function switchView(next, healthArgs) {
     renderDetail();
   } else if (next === 'organization') {
     renderOrganization();
+  } else if (next === 'data') {
+    dataUI.enter(healthArgs);
   } else {
     health.enter(healthArgs);
   }
@@ -499,6 +518,10 @@ async function compressPhoto(file) {
 
 app.addEventListener('submit', async event => {
   const form = event.target;
+  if (form.hasAttribute('data-feed-form')) {
+    await dataUI.submit(event);
+    return;
+  }
   if (form.hasAttribute('data-health-form')) {
     await health.handleSubmit(event);
     return;
@@ -568,6 +591,10 @@ app.addEventListener('submit', async event => {
 
 app.addEventListener('change', async event => {
   const control = event.target;
+  if (view === 'data') {
+    try { await dataUI.change(control); } catch (error) { if (!expired(error)) notify(error.message); }
+    return;
+  }
   if (view === 'health') {
     try { await health.handleChange(control); } catch (error) { if (!expired(error)) notify(error.message); }
     return;
@@ -592,9 +619,11 @@ app.addEventListener('click', async event => {
   const action = control.dataset.action;
   try {
     if (view === 'health') await health.handleClick(control);
+    if (view === 'data') await dataUI.click(control);
     if (control.dataset.healthReport) switchView('health', { reportId: control.dataset.healthReport, mode: 'report' });
     if (control.dataset.retest && currentDiagnosis?.task.id === control.dataset.retest) {
-      switchView('health', { reportId: currentDiagnosis.diagnosis.baseline.id, retest: currentDiagnosis, mode: 'report' });
+      if (currentDiagnosis.diagnosis.baseline.feeds?.length) switchView('data', { retest: currentDiagnosis });
+      else switchView('health', { reportId: currentDiagnosis.diagnosis.baseline.id, retest: currentDiagnosis, mode: 'report' });
     }
     if (control.dataset.auth) renderAuth(control.dataset.auth);
     if (control.dataset.view) switchView(control.dataset.view);
