@@ -1,7 +1,7 @@
 import { generateAdvice } from './model-prompt.mjs';
 
 const artifact = 'onnx-community/Qwen2.5-0.5B-Instruct';
-const runtime = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.web.min.js';
+const runtime = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 let generator;
 
 const progress = (text) => self.postMessage({ type: 'progress', text });

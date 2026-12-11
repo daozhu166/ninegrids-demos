@@ -1,4 +1,4 @@
-import { createHealthUI } from './health-ui.js?v=1.6';
+import { createHealthUI } from './health-ui.js?v=1.6.1';
 import { createDataUI } from './data-ui.js?v=1.6';
 
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';

@@ -456,24 +456,32 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
   }
 
   function runLocal(basis, progress) {
-    const worker = new Worker(new URL('./model-worker.js?v=1.6', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./model-worker.js?v=1.6.1', import.meta.url), { type: 'module' });
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        finish(reject, new Error('本机模型运行超时，请检查网络和设备资源后重试'));
-      }, 240_000);
+      let timer;
       const finish = (callback, value) => {
         clearTimeout(timer);
         worker.terminate();
         stopModel = undefined;
         callback(value);
       };
+      const watch = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          finish(reject, new Error('本机模型长时间无进度，请检查模型下载网络或设备资源'));
+        }, 120_000);
+      };
       stopModel = () => finish(reject, new Error('已停止本机推理'));
       worker.onmessage = ({data}) => {
-        if (data.type === 'progress') progress(data.text);
+        if (data.type === 'progress') {
+          watch();
+          progress(data.text);
+        }
         if (data.type === 'result') finish(resolve, data.result);
         if (data.type === 'error') finish(reject, new Error(data.text));
       };
       worker.onerror = () => finish(reject, new Error('浏览器未能启动推理运行时，请使用新版桌面浏览器'));
+      watch();
       worker.postMessage(basis);
     });
   }
