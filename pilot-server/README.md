@@ -48,4 +48,6 @@ POS 数据源按门店营业日和币种接收聚合日报。净销售按品牌�
 
 本机推理使用 Qwen2.5 0.5B 指令模型。第一次需从公开站点下载约 512 MB 权重，推理在浏览器内运行，正式数据无需发给模型下载站点。服务器保存生成的解释、原始证据编号及可匹配的九宫格打法；总部审批时可改正文。 [ONNX 模型文件](https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/tree/main/onnx) · [Transformers.js](https://huggingface.co/docs/transformers.js/en/index)
 
+本机权重分段保存在浏览器缓存中，下次运行可复用已完成的分段。有已授权的外部模型时，也可从诊断框复制当前问题的提示词、导入模型返回的 JSON，应用会校验引用和打法并标出来源。
+
 部署环境可另行设置 `NINEGRIDS_GEMINI_KEY` 来开启可选云端模型，`NINEGRIDS_GEMINI_MODEL` 默认 `gemini-3.5-flash-lite`。选择云端模式时发送整理后的指标、历史事实和候选打法。 [Gemini 结构化输出](https://ai.google.dev/gemini-api/docs/structured-output)

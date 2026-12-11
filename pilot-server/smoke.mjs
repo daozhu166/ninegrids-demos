@@ -251,6 +251,10 @@ async function dataFlow({ hq, hq2, manager, supervisor, other, store }) {
   await post(modelRoute, { ...suggestion, evidence: ['R999'] }, manager, 422);
   const advice = await post(modelRoute, suggestion, manager);
   assert.match(advice.draftDescription, /\[P01\]/);
+  if (!hosted) {
+    const imported = await post(modelRoute, { ...suggestion, provider: 'external', model: '测试模型导入' }, manager);
+    assert.equal(imported.model_id, '外部导入 · 测试模型导入');
+  }
   const view = await call(path, { token: hq2 });
   assert.equal(view.advice.length, 1);
   const draft = view.drafts.find(item => item.finding_key === 'audit-P01');

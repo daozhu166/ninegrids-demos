@@ -416,11 +416,49 @@ export function createHealthUI({ api, getDashboard, getSession, escape, notify, 
       const area = dialog.querySelector('#model-body');
       area.innerHTML = `
         <p>将带入 ${basis.facts.length} 条证据、${basis.historical} 期可比历史，以及 ${basis.tactics.length} 个候选打法。</p>
-        <p class="small muted">本机 Qwen 首次约下载 512 MB 公共权重，经营数据在浏览器内推理。首次运行适合使用桌面浏览器。</p>
+        <p class="small muted">本机 Qwen 首次约下载 512 MB 公共权重，支持分段续传，经营数据留在浏览器内推理。</p>
         <div class="actions"><button type="button" class="button primary" data-model-provider="local">运行本机 Qwen</button>
         ${basis.cloud ? '<button type="button" class="button secondary" data-model-provider="cloud">用云端模型</button>' : ''}</div>
         ${basis.cloud ? '<p class="small muted">云端模式会将上述指标和引用内容发给已配置的模型服务。</p>' : ''}
-        <p class="small muted" id="model-progress" role="status"></p>`;
+        <p class="small muted" id="model-progress" role="status"></p>
+        <details class="health-model"><summary>导入已授权模型的分析</summary>
+          <p class="small muted">取用本次的问题、证据与打法提示。仅将内容交给品牌已授权的模型，再把返回的 JSON 粘贴回来。</p>
+          <div class="stack model-import">
+            <label>分析提示词<textarea readonly rows="5" id="external-model-prompt"></textarea></label>
+            <div><button type="button" class="button secondary" id="copy-model-prompt">复制提示词</button></div>
+            <label>所用模型<input id="external-model-name" maxlength="44" value="ChatGPT"></label>
+            <label>模型输出 JSON<textarea id="external-model-response" rows="5" placeholder='{"explanation":"…","action":"…","tactics":["…"],"evidence":["R0"]}'></textarea></label>
+            <div><button type="button" class="button primary" id="import-model-response">核对引用并保存</button></div>
+            <p id="external-model-status" class="small muted" role="status"></p>
+          </div>
+        </details>`;
+      const prompt = area.querySelector('#external-model-prompt');
+      prompt.value = basis.policy + '\n' + basis.prompt +
+        '\n请仅输出一段 JSON。字段 explanation 是依据与需核实的假设，action 是整改与同口径验收动作，tactics 是从上方候选选用的打法编号数组，evidence 是实际引用的证据编号数组。';
+      area.querySelector('#copy-model-prompt').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(prompt.value); notify('分析提示词已复制'); }
+        catch { prompt.select(); notify('请复制已选中的提示词'); }
+      });
+      const importer = area.querySelector('#import-model-response');
+      importer.addEventListener('click', async () => {
+        const feedback = area.querySelector('#external-model-status');
+        importer.disabled = true;
+        try {
+          const raw = area.querySelector('#external-model-response').value.trim().replace(/^\x60{3}(?:json)?\s*/i, '').replace(/\s*\x60{3}$/, '');
+          let result;
+          try { result = JSON.parse(raw); }
+          catch { throw new Error('请粘贴模型返回的完整 JSON'); }
+          await api(path, { method: 'POST', data: {
+            ...result, provider: 'external', model: area.querySelector('#external-model-name').value
+          } });
+          if (!active || request !== modelRequest || !dialog.open) return;
+          dialog.close();
+          await sync(true);
+          notify('模型引用已核对，草稿已保存');
+        } catch (problem) {
+          if (!expired(problem)) { feedback.className = 'form-error'; feedback.textContent = problem.message; }
+        } finally { importer.disabled = false; }
+      });
       for (const button of area.querySelectorAll('[data-model-provider]')) {
         button.addEventListener('click', async () => {
           const progress = area.querySelector('#model-progress');
@@ -456,7 +494,7 @@ export function createHealthUI({ api, getDashboard, getSession, escape, notify, 
   }
 
   function runLocal(basis, progress) {
-    const worker = new Worker(new URL('./model-worker.js?v=1.6.2', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./model-worker.js?v=1.6.3', import.meta.url), { type: 'module' });
     return new Promise((resolve, reject) => {
       let timer;
       const finish = (callback, value) => {

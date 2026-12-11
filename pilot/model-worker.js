@@ -1,4 +1,5 @@
 import { generateAdvice } from './model-prompt.mjs';
+import { loadQwenWeights } from './model-weights.mjs';
 
 const artifact = 'onnx-community/Qwen2.5-0.5B-Instruct';
 const runtime = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
@@ -29,12 +30,10 @@ self.addEventListener('message', async ({ data: { basis, session } }) => {
   const upstreamFetch = self.fetch.bind(self);
   self.fetch = async (input, options) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (url !== weight) return upstreamFetch(input, options);
+    if (!url.startsWith(weight) || (url !== weight && !url.startsWith(weight + '?'))) return upstreamFetch(input, options);
     try {
-      const response = await upstreamFetch(relay, {
-        headers: { Authorization: 'Bearer ' + session }, credentials: 'omit', redirect: 'error', signal: options?.signal
-      });
-      if (response.ok) return response;
+      progress('正在准备可续传的模型权重…');
+      return await loadQwenWeights(upstreamFetch, relay, session, progress);
     } catch (error) {
       if (error.name === 'AbortError') throw error;
     }

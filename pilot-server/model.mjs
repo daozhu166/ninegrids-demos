@@ -145,7 +145,7 @@ export function createModelRoutes(core, health) {
     if (pathname === '/api/model/local-weight' && request.method === 'GET') {
       const range = request.headers.get('range');
       assert(!range || /^bytes=\d+-\d+$/.test(range), '无效的权重下载范围', 416);
-      await throttle(db, request, 'model-weight', 30, actor.id);
+      await throttle(db, request, 'model-weight', 150, actor.id);
       let upstream;
       try {
         upstream = await fetch(modelWeightUrl, { headers: range ? { Range: range } : {} });
@@ -170,6 +170,10 @@ export function createModelRoutes(core, health) {
       await throttle(db, request, 'model', 12, actor.id);
       const { model, data } = await cloud(env, basis);
       return save(db, actor, reportId, findingKey, basis, model, data);
+    }
+    if (body.provider === 'external') {
+      const label = field(body.model, 1, 44, '外部模型名称');
+      return save(db, actor, reportId, findingKey, basis, '外部导入 · ' + label, body);
     }
     assert(body.provider === 'local', '请选择模型来源');
     return save(db, actor, reportId, findingKey, basis, localModel, body);

@@ -49,6 +49,7 @@ summary{cursor:pointer;font-weight:650;color:var(--violet-dark)}
 .feed-summary span{color:var(--muted);font-size:.8rem}
 .feed-summary strong{font-size:1rem}
 .health-feed-preview,.health-model{padding:.72rem;border:1px solid #e4dcf6;border-radius:.65rem;background:#f8f5fe}
+.model-import{margin-top:.55rem}
 .health-model li,.health-task-link li{overflow-wrap:anywhere;margin-block:.25rem}
 @media(max-width:1050px){.health-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:800px){.health-work{grid-template-columns:minmax(0,1fr)}.health-list{max-height:14rem;overflow-y:auto}}
