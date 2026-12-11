@@ -2,6 +2,8 @@ import { generateAdvice } from './model-prompt.mjs';
 
 const artifact = 'onnx-community/Qwen2.5-0.5B-Instruct';
 const runtime = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
+const weight = 'https://huggingface.co/' + artifact + '/resolve/516c8d0/onnx/model_quantized.onnx';
+const relay = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api/model/local-weight';
 let generator;
 
 const progress = (text) => self.postMessage({ type: 'progress', text });
@@ -23,12 +25,28 @@ async function load() {
   });
 }
 
-self.addEventListener('message', async (event) => {
+self.addEventListener('message', async ({ data: { basis, session } }) => {
+  const upstreamFetch = self.fetch.bind(self);
+  self.fetch = async (input, options) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== weight) return upstreamFetch(input, options);
+    try {
+      const response = await upstreamFetch(relay, {
+        headers: { Authorization: 'Bearer ' + session }, credentials: 'omit', redirect: 'error', signal: options?.signal
+      });
+      if (response.ok) return response;
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+    }
+    return upstreamFetch(input, options);
+  };
   try {
     generator ||= await load();
-    const result = await generateAdvice(generator, event.data, progress);
+    const result = await generateAdvice(generator, basis, progress);
     self.postMessage({ type: 'result', result });
   } catch (error) {
     self.postMessage({ type: 'error', text: error.message?.split('\n')[0]?.slice(0, 180) || '模型在此设备上无法启动' });
+  } finally {
+    self.fetch = upstreamFetch;
   }
 });

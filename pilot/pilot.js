@@ -1,4 +1,4 @@
-import { createHealthUI } from './health-ui.js?v=1.6.1';
+import { createHealthUI } from './health-ui.js?v=1.6.2';
 import { createDataUI } from './data-ui.js?v=1.6';
 
 const API = 'https://ninegrids-collaboration-pilot.elvenacorn69.chatgpt.site/api';
@@ -41,7 +41,7 @@ const statusTag = (value) => '<span class="status status-' + value + '">' + stat
 const byId = (id) => document.getElementById(id);
 const errorArea = '<p class="form-error" role="alert" hidden></p>';
 const health = createHealthUI({
-  api, getDashboard: () => dashboard, escape, notify, expired, options, categories,
+  api, getDashboard: () => dashboard, getSession: () => token, escape, notify, expired, options, categories,
   async onTask(id) {
     status = '';
     storeFilter = '';

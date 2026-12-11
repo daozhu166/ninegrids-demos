@@ -32,7 +32,7 @@ function localDay() {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-export function createHealthUI({ api, getDashboard, escape, notify, expired, options, categories, onTask }) {
+export function createHealthUI({ api, getDashboard, getSession, escape, notify, expired, options, categories, onTask }) {
   let catalog, selected, summaryMemo, selectedPending, detail, active = false, tab = 'report', lens = 'manager';
   let listRequest = 0;
   let detailRequest = 0;
@@ -456,7 +456,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
   }
 
   function runLocal(basis, progress) {
-    const worker = new Worker(new URL('./model-worker.js?v=1.6.1', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./model-worker.js?v=1.6.2', import.meta.url), { type: 'module' });
     return new Promise((resolve, reject) => {
       let timer;
       const finish = (callback, value) => {
@@ -482,7 +482,7 @@ export function createHealthUI({ api, getDashboard, escape, notify, expired, opt
       };
       worker.onerror = () => finish(reject, new Error('浏览器未能启动推理运行时，请使用新版桌面浏览器'));
       watch();
-      worker.postMessage(basis);
+      worker.postMessage({ basis, session: getSession() });
     });
   }
 

@@ -1,5 +1,6 @@
 const localModel = 'Qwen2.5-0.5B-Instruct';
 const cloudDefault = 'gemini-3.5-flash-lite';
+const modelWeightUrl = 'https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/516c8d0/onnx/model_quantized.onnx';
 const policy = '使用简体中文。你是餐饮运营分析助理。只根据给定证据写假设及验证动作，不把相关性写成因果，不编造数值、门店事实、法律要求或打法。没有证据就说明缺什么。巡检关键项由授权人员按现行 SOP 处理。';
 
 export function createModelRoutes(core, health) {
@@ -141,6 +142,23 @@ export function createModelRoutes(core, health) {
   }
 
   async function route(db, actor, request, pathname, env) {
+    if (pathname === '/api/model/local-weight' && request.method === 'GET') {
+      const range = request.headers.get('range');
+      assert(!range || /^bytes=\d+-\d+$/.test(range), '无效的权重下载范围', 416);
+      await throttle(db, request, 'model-weight', 30, actor.id);
+      let upstream;
+      try {
+        upstream = await fetch(modelWeightUrl, { headers: range ? { Range: range } : {} });
+      } catch {
+        assert(false, '暂时无法连接公开模型权重', 502);
+      }
+      assert([200, 206].includes(upstream.status), '模型权重下载服务返回 ' + upstream.status, 502);
+      const headers = new Headers({ 'Content-Type': 'application/octet-stream', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges' });
+      for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+        if (upstream.headers.has(name)) headers.set(name, upstream.headers.get(name));
+      }
+      return new Response(upstream.body, { status: upstream.status, headers });
+    }
     const match = /^\/api\/model\/reports\/([a-f\d-]{36})\/([a-z\d-]{2,32})$/i.exec(pathname);
     assert(match, '找不到模型诊断入口', 404);
     const [, reportId, findingKey] = match;

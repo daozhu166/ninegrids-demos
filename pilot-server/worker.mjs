@@ -401,7 +401,7 @@ export default {
     headers.set('Vary', 'Origin');
     if (allowed && requestOrigin) {
       headers.set('Access-Control-Allow-Origin', requestOrigin);
-      headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range');
       headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       headers.set('Access-Control-Max-Age', '300');
     }
